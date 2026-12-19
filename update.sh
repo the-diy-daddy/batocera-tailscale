@@ -14,32 +14,27 @@ if [[ ! -f /userdata/tailscale/tailscaled || ! -f /userdata/tailscale/tailscale 
 fi
 
 arch=""
-if [[ "$(uname -m)" == "x86_64" ]]; then
-        arch="386"
-fi
-if [[ "$(uname -m)" == "aarch64" ]]; then
-        arch="arm64"
-fi
-if [[ "$(uname -m)" == "aarch32" ]]; then
-        arch="arm"
-fi
-if [[ "$(uname -m)" == "amd64" ]]; then
-        arch="amd64"
-fi
-if [[ "$(uname -m)" == "riscv64" ]]; then
-        arch="riscv64"
-fi
-if [[ "$(uname -m)" == "x86" ]]; then
-        arch="386"
-fi
-if [[ "$(uname -m)" == "armv7l" ]]; then
-        arch="arm"
-fi
-
-if [[ -z "$arch" ]]; then
+case "$(uname -m)" in
+  x86_64|amd64)
+    arch="amd64"
+    ;;
+  x86|i386|i686)
+    arch="386"
+    ;;
+  aarch64|arm64)
+    arch="arm64"
+    ;;
+  armv7l|armv6l|aarch32|arm)
+    arch="arm"
+    ;;
+  riscv64)
+    arch="riscv64"
+    ;;
+  *)
     echo "Error: Unsupported architecture: $(uname -m)" >&2
     exit 1
-fi
+    ;;
+esac
 
 echo "Updating Tailscale for $arch to the latest stable version........"
 sleep 2
