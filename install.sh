@@ -171,6 +171,20 @@ if [[ -s /userdata/tailscale/login_server ]]; then
 fi
 
 /userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &
+# Wait for tailscaled to become ready before configuring it.
+i=0
+while [[ $i -lt 30 ]]; do
+    if /userdata/tailscale/tailscale debug prefs > /dev/null 2>&1; then
+        break
+    fi
+    sleep 1
+    i=$((i+1))
+done
+if ! /userdata/tailscale/tailscale debug prefs > /dev/null 2>&1; then
+    echo "Error: tailscaled did not become ready. Check /userdata/tailscale/tailscaled.log." >&2
+    exit 1
+fi
+
 /userdata/tailscale/tailscale up --advertise-routes=$CIDR --snat-subnet-routes=false --accept-routes $LOGIN_SERVER_FLAG
 
 EOF

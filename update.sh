@@ -79,6 +79,21 @@ if [[ -d "$TAILSCALE_DIR/systemd" ]]; then
     cp -r "$TAILSCALE_DIR/systemd" /userdata/tailscale/systemd
 fi
 
-batocera-services start tailscale || true
+LOGIN_SERVER_FILE="/userdata/tailscale/login_server"
+SERVICE_FILE="/userdata/system/services/tailscale"
+if [[ -s "$LOGIN_SERVER_FILE" && -f "$SERVICE_FILE" ]] && ! grep -Eq '^[[:space:]]*[^#[:space:]].*--login-server' "$SERVICE_FILE"; then
+    echo "Warning: $LOGIN_SERVER_FILE exists, but $SERVICE_FILE does not pass --login-server to 'tailscale up'." >&2
+    echo "         Update the service file (or re-run an installer) if Tailscale fails to start." >&2
+fi
+
+batocera-services start tailscale
+start_status=$?
+if [[ $start_status -ne 0 ]]; then
+    echo "Warning: Tailscale was updated, but the Tailscale service failed to start (exit $start_status)." >&2
+    echo "Check /userdata/tailscale/tailscaled.log and /userdata/system/services/tailscale." >&2
+fi
 echo "Tailscale updated to $TAILSCALE_DIR."
 /userdata/tailscale/tailscale version
+if [[ $start_status -ne 0 ]]; then
+    exit "$start_status"
+fi
