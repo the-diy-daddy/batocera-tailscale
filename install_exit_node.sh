@@ -1,5 +1,25 @@
 #!/bin/bash
 
+# Ask whether to use Headscale (or another custom control server) instead of Tailscale's servers.
+LOGIN_SERVER=""
+echo "If you use Headscale, enter its domain or URL (e.g. headscale.example.com)."
+echo "Press Enter to use the default Tailscale servers."
+if (exec </dev/tty) 2>/dev/null; then
+    read -r -p "Headscale domain/URL [default: Tailscale]: " LOGIN_SERVER < /dev/tty
+fi
+LOGIN_SERVER="$(printf '%s' "$LOGIN_SERVER" | tr -d '[:space:]')"
+if [[ -n "$LOGIN_SERVER" && "$LOGIN_SERVER" != http://* && "$LOGIN_SERVER" != https://* ]]; then
+    LOGIN_SERVER="https://$LOGIN_SERVER"
+fi
+LOGIN_SERVER="${LOGIN_SERVER%/}"
+if [[ -n "$LOGIN_SERVER" ]]; then
+    LOGIN_SERVER_FLAG="--login-server=$LOGIN_SERVER"
+    echo "Using Headscale/login server: $LOGIN_SERVER"
+else
+    LOGIN_SERVER_FLAG=""
+    echo "Using default Tailscale servers."
+fi
+
 echo "......"
 sleep 1
 echo "............."
@@ -83,6 +103,9 @@ tar -xf tailscale_1.82.5_$arch.tgz
 cd tailscale_1.82.5_$arch || exit 1
 rm -rf /userdata/tailscale
 mkdir /userdata/tailscale
+if [[ -n "$LOGIN_SERVER" ]]; then
+    printf '%s\n' "$LOGIN_SERVER" > /userdata/tailscale/login_server
+fi
 mv systemd /userdata/tailscale/systemd
 mv tailscale /userdata/tailscale/tailscale
 mv tailscaled /userdata/tailscale/tailscaled
@@ -144,10 +167,15 @@ ethtool -K $INTERFACE gro off
 iptables -t nat -A POSTROUTING -o $INTERFACE -j MASQUERADE
 ip6tables -t nat -A POSTROUTING -o $INTERFACE -j MASQUERADE
 batocera-save-overlay
+LOGIN_SERVER_FLAG=""
+if [[ -s /userdata/tailscale/login_server ]]; then
+  LOGIN_SERVER_FLAG="--login-server=$(cat /userdata/tailscale/login_server)"
+fi
+
 if [[ "$1" != "start" ]]; then
   exit 0
 fi
-/userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &/userdata/tailscale/tailscale up --advertise-routes=$CIDR --snat-subnet-routes=false --accept-routes --advertise-exit-node --accept-dns=true
+/userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &/userdata/tailscale/tailscale up --advertise-routes=$CIDR --snat-subnet-routes=false --accept-routes --advertise-exit-node --accept-dns=true $LOGIN_SERVER_FLAG
 
 EOF
 echo "Creating tun, forwarding ip and saving batocera-overlay....."
@@ -175,7 +203,7 @@ echo "Starting Tailscale......"
 sleep 5
 echo "Login to tailscale using given link and approve the machine"
 sleep 5
-/userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &/userdata/tailscale/tailscale up
+/userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &/userdata/tailscale/tailscale up $LOGIN_SERVER_FLAG
 
 echo "Working on it........DONE"
 sleep 2
@@ -220,7 +248,7 @@ sleep 3
 ethtool -K $INTERFACE rx-udp-gro-forwarding on rx-gro-list off
 ethtool -K $INTERFACE gro off
 echo "starting tailscale with 'CIDR: $CIDR' and 'Exit Node'"
-/userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &/userdata/tailscale/tailscale up --advertise-routes=$CIDR --snat-subnet-routes=false --accept-routes --advertise-exit-node --accept-dns=true
+/userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &/userdata/tailscale/tailscale up --advertise-routes=$CIDR --snat-subnet-routes=false --accept-routes --advertise-exit-node --accept-dns=true $LOGIN_SERVER_FLAG
 echo "Batocera Started Successfully."
 sleep 5
 iptables -t nat -A POSTROUTING -o $INTERFACE -j MASQUERADE
