@@ -24,6 +24,10 @@
 
     curl -L  https://raw.githubusercontent.com/codecs02-marcher/batocera-tailscale/refs/heads/main/install_exit_node_without_accept_routes.sh | bash
 
+***To update Tailscale to the latest version without reinstalling (your state and configuration are preserved), use this script.***
+
+    curl -L https://raw.githubusercontent.com/the-diy-daddy/batocera-tailscale/refs/heads/main/update.sh | bash
+
 ***Step 3: Login to your tailscale with the given link and activate your batocera machine.***
 
 ***Step 4: Go to "Admin console" of tailscale and approve the newly added machine.***

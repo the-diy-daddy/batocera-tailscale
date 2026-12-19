@@ -48,9 +48,9 @@ mkdir -p "$TMP_DIR"
 trap 'rm -rf "$TMP_DIR"' EXIT
 cd "$TMP_DIR" || exit 1
 
-# Download tailscale zip as per architecture
-echo "Downloading tailscale for your system........"
-if ! wget -q https://pkgs.tailscale.com/stable/tailscale_1.94.1_$arch.tgz; then
+# Download latest tailscale zip as per architecture
+echo "Downloading latest tailscale for your system........"
+if ! wget -q https://pkgs.tailscale.com/stable/tailscale_latest_$arch.tgz; then
     echo "Error: Failed to download Tailscale for $arch." >&2
     exit 1
 fi
@@ -58,12 +58,17 @@ sleep 5
 # Extracting Zip Files
 echo "Extracting Files and Creating Tailscale Folders........"
 sleep 5
-TAILSCALE_DIR="tailscale_1.94.1_$arch"
-if ! gunzip "$TAILSCALE_DIR.tgz" || ! tar -xf "$TAILSCALE_DIR.tar"; then
+if ! tar -tzf tailscale_latest_$arch.tgz > /dev/null 2>&1; then
+    echo "Error: Downloaded Tailscale archive is invalid." >&2
+    exit 1
+fi
+TAILSCALE_DIR=$(tar -tzf tailscale_latest_$arch.tgz | head -n1 | cut -d/ -f1)
+if ! gunzip tailscale_latest_$arch.tgz || ! tar -xf tailscale_latest_$arch.tar; then
     echo "Error: Failed to extract the Tailscale archive." >&2
     exit 1
 fi
 cd "$TAILSCALE_DIR" || exit 1
+echo "Installing $TAILSCALE_DIR"
 rm -rf /userdata/tailscale
 mkdir /userdata/tailscale
 mv systemd /userdata/tailscale/systemd
