@@ -73,16 +73,18 @@ rm -rf /userdata/temp
 mkdir -p /userdata/temp
 cd /userdata/temp || exit 1
 
-# Dowload tailscale zip as per architecture
-echo "Downloading tailscale for your system........"
-wget -q https://pkgs.tailscale.com/stable/tailscale_1.94.1_$arch.tgz
+# Download latest tailscale zip as per architecture
+echo "Downloading latest tailscale for your system........"
+wget -q https://pkgs.tailscale.com/stable/tailscale_latest_$arch.tgz
 sleep 5
-# Exctrating Zip Files
+# Extract Zip Files
 echo "Extracting Files and Creating Tailscale Folders........"
 sleep 5
-gunzip tailscale_1.94.1_$arch.tgz
-tar -xf tailscale_1.94.1_$arch.tar
-cd tailscale_1.94.1_$arch || exit 1
+TAILSCALE_DIR=$(tar -tzf tailscale_latest_$arch.tgz | head -n1 | cut -d/ -f1)
+gunzip tailscale_latest_$arch.tgz
+tar -xf tailscale_latest_$arch.tar
+cd "$TAILSCALE_DIR" || exit 1
+echo "Installing $TAILSCALE_DIR"
 rm -rf /userdata/tailscale
 mkdir /userdata/tailscale
 mv systemd /userdata/tailscale/systemd
