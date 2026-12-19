@@ -1,16 +1,16 @@
 #!/bin/bash
 echo "Getting Details Please Wait......."
 sleep 2
-INTERFACE=$(ip -o -4 route show to default | awk '{print $5}')
+INTERFACE=$(ip -o -4 route show to default | awk 'NR==1 {print $5}')
 
-if ! ip link show "$INTERFACE" > /dev/null 2>&1; then
+if [[ -z "$INTERFACE" ]] || ! ip link show "$INTERFACE" > /dev/null 2>&1; then
     echo "Error: Interface $INTERFACE does not exist." >&2
     exit 1
 fi
 
-CIDDR=$(ip -o -f inet addr show "$INTERFACE" | awk '{print $4}')
+CIDDR=$(ip -o -f inet addr show "$INTERFACE" | awk 'NR==1 {print $4}')
 
-if [ -z "$CIDDR" ]; then
+if [[ -z "$CIDDR" ]]; then
     echo "Error: No IP address found for interface $INTERFACE." >&2
     exit 1
 fi
@@ -31,7 +31,7 @@ NETWORK=$(printf "%d.%d.%d.%d" $(( o1 & m1 )) \
                               $(( o3 & m3 )) \
                               $(( o4 & m4 )))
 
-CIDR=$(printf $NETWORK/$PREFIX)
+CIDR=$(printf '%s/%s' "$NETWORK" "$PREFIX")
 echo "INTERFACE = $INTERFACE"
 echo "LOCAL IP = $IP"
 echo "NETWORK = $NETWORK"
