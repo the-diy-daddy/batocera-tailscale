@@ -24,6 +24,16 @@
 
     curl -L  https://raw.githubusercontent.com/the-diy-daddy/batocera-tailscale/refs/heads/main/install_exit_node_without_accept_routes.sh | bash
 
+***To update Tailscale to the latest version without reinstalling (your state and configuration are preserved), use this script.***
+
+    curl -L https://raw.githubusercontent.com/the-diy-daddy/batocera-tailscale/refs/heads/main/update.sh | bash
+
+***Using Headscale or another custom control server:***
+
+*Each install script asks for a Headscale domain or URL before installing. Enter your domain (for example `headscale.example.com`) or full URL (`https://headscale.example.com`), or just press **Enter** to use the default Tailscale servers.*
+
+*The value is saved to `/userdata/tailscale/login_server` and passed to `tailscale up` as `--login-server=<url>`, including when Tailscale starts at boot. When using Headscale, follow the login URL/instructions printed by Tailscale and register the machine on your Headscale server (for example `headscale nodes register --user <user> --node <node-key>`).*
+
 ***Step 3: Login to your tailscale with the given link and activate your batocera machine.***
 
 ***Step 4: Go to "Admin console" of tailscale and approve the newly added machine.***
