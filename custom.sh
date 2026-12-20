@@ -14,9 +14,11 @@ case "$1" in
                 if [[ "$current_day" -eq 2 && "$current_time" == "05:30" ]]; then
                     echo "Scheduled restart at $current_time on Tuesday"
                     /sbin/reboot
+                    exit 0
                 fi
 
-                sleep 60  # Check every minute
+                # Sleep until the start of the next minute to avoid missing the target time
+                sleep $((60 - 10#$(date +%S)))
             done
         ) &
         ;;
