@@ -12,11 +12,14 @@ if [[ -n "$LOGIN_SERVER" && "$LOGIN_SERVER" != http://* && "$LOGIN_SERVER" != ht
     LOGIN_SERVER="https://$LOGIN_SERVER"
 fi
 LOGIN_SERVER="${LOGIN_SERVER%/}"
+URL_REGEX='^https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]+)?(/[A-Za-z0-9._~/%-]*)?$'
+if [[ -n "$LOGIN_SERVER" && ! "$LOGIN_SERVER" =~ $URL_REGEX ]]; then
+    echo "Error: Invalid Headscale/login server URL: $LOGIN_SERVER" >&2
+    exit 1
+fi
 if [[ -n "$LOGIN_SERVER" ]]; then
-    LOGIN_SERVER_FLAG="--login-server=$LOGIN_SERVER"
     echo "Using Headscale/login server: $LOGIN_SERVER"
 else
-    LOGIN_SERVER_FLAG=""
     echo "Using default Tailscale servers."
 fi
 
@@ -53,7 +56,8 @@ esac
 echo "supported tailscale zip $arch"
 
 sleep 5
-batocera-services stop tailscale
+batocera-services stop tailscale || true
+pkill -x tailscaled 2>/dev/null || true
 echo "Stopping existing tailscale......."
 sleep 5
 batocera-services disable tailscale
@@ -82,13 +86,24 @@ if ! tar -tzf tailscale_latest_$arch.tgz > /dev/null 2>&1; then
     echo "Error: Downloaded Tailscale archive is invalid." >&2
     exit 1
 fi
-TAILSCALE_DIR=$(tar -tzf tailscale_latest_$arch.tgz | head -n1 | cut -d/ -f1)
-if ! tar -xf tailscale_latest_$arch.tgz; then
+TAILSCALE_DIR=$(tar -tzf "tailscale_latest_${arch}.tgz" | head -n1 | cut -d/ -f1)
+if [[ -z "$TAILSCALE_DIR" || "$TAILSCALE_DIR" == "." || "$TAILSCALE_DIR" == ".." || "$TAILSCALE_DIR" == -* ]]; then
+    echo "Error: Unexpected archive layout in Tailscale download." >&2
+    exit 1
+fi
+if ! tar -xf "tailscale_latest_${arch}.tgz"; then
     echo "Error: Failed to extract the Tailscale archive." >&2
+    exit 1
+fi
+if [[ ! -f "$TAILSCALE_DIR/tailscale" || ! -f "$TAILSCALE_DIR/tailscaled" || ! -d "$TAILSCALE_DIR/systemd" ]]; then
+    echo "Error: Tailscale binaries not found in the downloaded archive." >&2
     exit 1
 fi
 cd "$TAILSCALE_DIR" || exit 1
 echo "Installing $TAILSCALE_DIR"
+if [[ -e /userdata/tailscale/state || -e /userdata/tailscale/login_server ]]; then
+    echo "Note: Replacing existing /userdata/tailscale (including saved state/login_server). Use update.sh to upgrade without losing state."
+fi
 rm -rf /userdata/tailscale
 mkdir /userdata/tailscale
 if [[ -n "$LOGIN_SERVER" ]]; then
@@ -107,92 +122,133 @@ rm -rf /userdata/system/services/tailscale
 cat << 'EOF' > /userdata/system/services/tailscale
 #!/bin/bash
 
-if [[ "$1" != "start" ]]; then
-  exit 0
-fi
+stop_tailscale() {
+    pkill -x tailscaled 2>/dev/null || true
+    i=0
+    while [[ $i -lt 5 ]] && pgrep -x tailscaled > /dev/null 2>&1; do
+        sleep 1
+        i=$((i+1))
+    done
+    if pgrep -x tailscaled > /dev/null 2>&1; then
+        pkill -9 -x tailscaled 2>/dev/null || true
+    fi
+}
 
-INTERFACE=""
-CIDDR=""
-i=0
-while [[ $i -lt 60 ]]; do
-    INTERFACE=$(ip -o -4 route show to default | awk 'NR==1 {print $5}')
-    if [[ -n "$INTERFACE" ]] && ip link show "$INTERFACE" > /dev/null 2>&1; then
-        CIDDR=$(ip -o -f inet addr show "$INTERFACE" | awk 'NR==1 {print $4}')
-        if [[ -n "$CIDDR" ]]; then
+start_tailscale() {
+    if pgrep -x tailscaled > /dev/null 2>&1; then
+        echo "Tailscale is already running."
+        exit 0
+    fi
+
+    INTERFACE=""
+    CIDDR=""
+    i=0
+    while [[ $i -lt 60 ]]; do
+        INTERFACE=$(ip -o -4 route show to default | awk 'NR==1 {print $5}')
+        if [[ -n "$INTERFACE" ]] && ip link show "$INTERFACE" > /dev/null 2>&1; then
+            CIDDR=$(ip -o -f inet addr show "$INTERFACE" | awk 'NR==1 {print $4}')
+            if [[ -n "$CIDDR" ]]; then
+                break
+            fi
+        fi
+        sleep 1
+        i=$((i+1))
+    done
+
+    if [[ -z "$INTERFACE" ]] || ! ip link show "$INTERFACE" > /dev/null 2>&1; then
+        echo "Error: Interface $INTERFACE does not exist." >&2
+        exit 1
+    fi
+
+    if [[ -z "$CIDDR" ]]; then
+        echo "Error: No IP address found for interface $INTERFACE." >&2
+        exit 1
+    fi
+
+    IP=$(echo "$CIDDR" | cut -d'/' -f1)
+    PREFIX=$(echo "$CIDDR" | cut -d'/' -f2)
+
+    MASK=$(( 0xFFFFFFFF << (32 - PREFIX) & 0xFFFFFFFF ))
+    MASK_OCTETS=$(printf "%d.%d.%d.%d" $(( (MASK >> 24) & 0xFF )) \
+                                      $(( (MASK >> 16) & 0xFF )) \
+                                      $(( (MASK >> 8) & 0xFF )) \
+                                      $(( MASK & 0xFF )))
+
+    IFS=. read -r o1 o2 o3 o4 <<< "$IP"
+    IFS=. read -r m1 m2 m3 m4 <<< "$MASK_OCTETS"
+    NETWORK=$(printf "%d.%d.%d.%d" $(( o1 & m1 )) \
+                                  $(( o2 & m2 )) \
+                                  $(( o3 & m3 )) \
+                                  $(( o4 & m4 )))
+
+    CIDR=$(printf '%s/%s' "$NETWORK" "$PREFIX")
+
+    mkdir -p /dev/net
+    if [[ ! -c /dev/net/tun ]]; then
+        rm -f /dev/net/tun
+        mknod /dev/net/tun c 10 200
+        chmod 600 /dev/net/tun
+    fi
+
+    if [[ -f /etc/sysctl.d/99-tailscale.conf ]]; then
+        sysctl -p /etc/sysctl.d/99-tailscale.conf > /dev/null 2>&1 || true
+    fi
+
+    ethtool -K "$INTERFACE" rx-udp-gro-forwarding on rx-gro-list off 2>/dev/null || true
+    ethtool -K "$INTERFACE" gro off 2>/dev/null || true
+    iptables -t nat -C POSTROUTING -o "$INTERFACE" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o "$INTERFACE" -j MASQUERADE
+    ip6tables -t nat -C POSTROUTING -o "$INTERFACE" -j MASQUERADE 2>/dev/null || ip6tables -t nat -A POSTROUTING -o "$INTERFACE" -j MASQUERADE
+
+    /userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &
+    # Wait for tailscaled to become ready before configuring it.
+    i=0
+    while [[ $i -lt 30 ]]; do
+        if /userdata/tailscale/tailscale debug prefs > /dev/null 2>&1; then
             break
         fi
+        sleep 1
+        i=$((i+1))
+    done
+    if ! /userdata/tailscale/tailscale debug prefs > /dev/null 2>&1; then
+        echo "Error: tailscaled did not become ready. Check /userdata/tailscale/tailscaled.log." >&2
+        exit 1
     fi
-    sleep 1
-    i=$((i+1))
-done
 
-if [[ -z "$INTERFACE" ]] || ! ip link show "$INTERFACE" > /dev/null 2>&1; then
-    echo "Error: Interface $INTERFACE does not exist." >&2
-    exit 1
-fi
-
-if [[ -z "$CIDDR" ]]; then
-    echo "Error: No IP address found for interface $INTERFACE." >&2
-    exit 1
-fi
-
-IP=$(echo "$CIDDR" | cut -d'/' -f1)
-PREFIX=$(echo "$CIDDR" | cut -d'/' -f2)
-
-MASK=$(( 0xFFFFFFFF << (32 - PREFIX) & 0xFFFFFFFF ))
-MASK_OCTETS=$(printf "%d.%d.%d.%d" $(( (MASK >> 24) & 0xFF )) \
-                                  $(( (MASK >> 16) & 0xFF )) \
-                                  $(( (MASK >> 8) & 0xFF )) \
-                                  $(( MASK & 0xFF )))
-
-IFS=. read -r o1 o2 o3 o4 <<< "$IP"
-IFS=. read -r m1 m2 m3 m4 <<< "$MASK_OCTETS"
-NETWORK=$(printf "%d.%d.%d.%d" $(( o1 & m1 )) \
-                              $(( o2 & m2 )) \
-                              $(( o3 & m3 )) \
-                              $(( o4 & m4 )))
-
-CIDR=$(printf '%s/%s' "$NETWORK" "$PREFIX")
-
-mkdir -p /dev/net
-if [[ ! -c /dev/net/tun ]]; then
-    rm -f /dev/net/tun
-    mknod /dev/net/tun c 10 200
-    chmod 600 /dev/net/tun
-fi
-
-if [[ -f /etc/sysctl.d/99-tailscale.conf ]]; then
-    sysctl -p /etc/sysctl.d/99-tailscale.conf > /dev/null 2>&1 || true
-fi
-
-ethtool -K "$INTERFACE" rx-udp-gro-forwarding on rx-gro-list off 2>/dev/null || true
-ethtool -K "$INTERFACE" gro off 2>/dev/null || true
-iptables -t nat -C POSTROUTING -o "$INTERFACE" -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o "$INTERFACE" -j MASQUERADE
-ip6tables -t nat -C POSTROUTING -o "$INTERFACE" -j MASQUERADE 2>/dev/null || ip6tables -t nat -A POSTROUTING -o "$INTERFACE" -j MASQUERADE
-
-LOGIN_SERVER_FLAG=""
-if [[ -s /userdata/tailscale/login_server ]]; then
-  LOGIN_SERVER_FLAG="--login-server=$(cat /userdata/tailscale/login_server)"
-fi
-
-/userdata/tailscale/tailscaled -state /userdata/tailscale/state > /userdata/tailscale/tailscaled.log 2>&1 &
-# Wait for tailscaled to become ready before configuring it.
-i=0
-while [[ $i -lt 30 ]]; do
-    if /userdata/tailscale/tailscale debug prefs > /dev/null 2>&1; then
-        break
+    TAILSCALE_UP_ARGS=(
+        "--advertise-routes=$CIDR"
+        "--snat-subnet-routes=false"
+        "--accept-routes=false"
+        "--advertise-exit-node"
+        "--accept-dns=true"
+    )
+    if [[ -s /userdata/tailscale/login_server ]]; then
+        LOGIN_SERVER=$(tr -d '[:space:]' < /userdata/tailscale/login_server)
+        if [[ -n "$LOGIN_SERVER" ]]; then
+            TAILSCALE_UP_ARGS+=("--login-server=$LOGIN_SERVER")
+        fi
     fi
-    sleep 1
-    i=$((i+1))
-done
-if ! /userdata/tailscale/tailscale debug prefs > /dev/null 2>&1; then
-    echo "Error: tailscaled did not become ready. Check /userdata/tailscale/tailscaled.log." >&2
-    exit 1
-fi
 
-/userdata/tailscale/tailscale up --advertise-routes=$CIDR --snat-subnet-routes=false --accept-routes=false --advertise-exit-node --accept-dns=true $LOGIN_SERVER_FLAG
+    /userdata/tailscale/tailscale up "${TAILSCALE_UP_ARGS[@]}"
+}
+
+case "$1" in
+    start)
+        start_tailscale
+        ;;
+    stop)
+        stop_tailscale
+        ;;
+    restart)
+        stop_tailscale
+        start_tailscale
+        ;;
+    *)
+        exit 0
+        ;;
+esac
 
 EOF
+chmod +x /userdata/system/services/tailscale
 echo "Creating tun, forwarding ip and saving batocera-overlay....."
 mkdir -p /dev/net
 if [[ ! -c /dev/net/tun ]]; then
@@ -224,6 +280,12 @@ sleep 5
 echo "Login to tailscale using given link and approve the machine"
 sleep 5
 batocera-services start tailscale
+start_status=$?
+if [[ $start_status -ne 0 ]]; then
+    echo "Warning: Tailscale was installed, but the Tailscale service failed to start (exit $start_status)." >&2
+    echo "Check /userdata/tailscale/tailscaled.log and /userdata/system/services/tailscale." >&2
+    exit "$start_status"
+fi
 
 INTERFACE=$(ip -o -4 route show to default | awk 'NR==1 {print $5}')
 

@@ -2,8 +2,10 @@
 
 case "$1" in
     start)
-        # This will Start Tailscale on boot
-        batocera-services start tailscale
+        # This will Start Tailscale on boot if not already running
+        if [[ -f /userdata/system/services/tailscale ]] && ! pgrep -x tailscaled > /dev/null 2>&1; then
+            batocera-services start tailscale
+        fi
 
         # Restart logic: Loop to check time
         (

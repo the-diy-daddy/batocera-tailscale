@@ -56,9 +56,13 @@ if ! tar -tzf "tailscale_latest_${arch}.tgz" > /dev/null 2>&1; then
 fi
 
 TAILSCALE_DIR=$(tar -tzf "tailscale_latest_${arch}.tgz" | head -n1 | cut -d/ -f1)
+if [[ -z "$TAILSCALE_DIR" || "$TAILSCALE_DIR" == "." || "$TAILSCALE_DIR" == ".." || "$TAILSCALE_DIR" == -* ]]; then
+    echo "Error: Unexpected archive layout in Tailscale download." >&2
+    exit 1
+fi
 tar -xf "tailscale_latest_${arch}.tgz" || exit 1
 
-if [[ -z "$TAILSCALE_DIR" || ! -f "$TAILSCALE_DIR/tailscale" || ! -f "$TAILSCALE_DIR/tailscaled" ]]; then
+if [[ ! -f "$TAILSCALE_DIR/tailscale" || ! -f "$TAILSCALE_DIR/tailscaled" ]]; then
     echo "Error: Tailscale binaries not found in the downloaded archive." >&2
     exit 1
 fi

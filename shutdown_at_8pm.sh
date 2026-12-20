@@ -12,7 +12,7 @@ cat << 'EOF' > /userdata/system/custom.sh
 
 case "$1" in
     start)
-        if [[ -f /userdata/system/services/tailscale ]]; then
+        if [[ -f /userdata/system/services/tailscale ]] && ! pgrep -x tailscaled > /dev/null 2>&1; then
             batocera-services start tailscale
         fi
 
