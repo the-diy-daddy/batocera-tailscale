@@ -1,6 +1,6 @@
 # Batocera-Tailscale....
 
-**Access you batocera machine from anywhere in the world or use it as a vpn server.**
+**Access your batocera machine from anywhere in the world or use it as a vpn server.**
 
 **Run Tailscale in batocera with Subnet, Accept Routes and Exit node. Tailscale starts at boot.**
 
